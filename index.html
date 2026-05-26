@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cosmic Forge</title>
+  <style>
+    body {
+      margin: 0;
+      background: #000;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      font-family: Arial, sans-serif;
+      color: white;
+    }
+
+    h1 {
+      margin: 12px 0 4px;
+      font-size: 1.4rem;
+      color: #7df;
+    }
+
+    p {
+      margin: 0 0 10px;
+      font-size: 0.8rem;
+      color: #aaa;
+    }
+
+    /* Controls bar above the canvas */
+    #controls {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: center;
+      margin-bottom: 8px;
+    }
+
+    button {
+      padding: 6px 14px;
+      border: 1px solid #7df;
+      background: transparent;
+      color: #7df;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.8rem;
+    }
+
+    button.active {
+      background: #7df;
+      color: #000;
+    }
+
+    label { font-size: 0.8rem; }
+
+    canvas {
+      border: 1px solid #333;
+      cursor: crosshair;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>✦ Cosmic Forge</h1>
+  <p>Click on the canvas to place objects. Demonstrates the 3 stages of the graphics pipeline.</p>
+
+  <!-- ① APPLICATION STAGE: These controls let the user set object properties BEFORE placing them.
+       This is the "application stage" — defining what objects exist in our scene. -->
+  <div id="controls">
+    <button id="btn-star"   class="active" onclick="setMode('star')">★ Star</button>
+    <button id="btn-planet" onclick="setMode('planet')">● Planet</button>
+    <button id="btn-comet"  onclick="setMode('comet')">➤ Comet</button>
+
+    <label>Size:
+      <input type="range" id="sl-size" min="10" max="80" value="30">
+    </label>
+
+    <label>Color:
+      <input type="color" id="sl-color" value="#44ddff">
+    </label>
+
+    <button onclick="objects.length = 0">Clear</button>
+  </div>
+
+  <canvas id="c" width="800" height="500"></canvas>
+
+<script>
+
+  // ─── Setup ───────────────────────────────────────────────────────────────
+  const canvas = document.getElementById('c');
+  const ctx    = canvas.getContext('2d');
+
+  // ① APPLICATION STAGE: Our "scene graph" — a list of all objects in the scene.
+  //    This is just data: no drawing happens yet.
+  const objects = [];
+  let   mode    = 'star';   // which object type the user is placing
+  let   frame   = 0;        // counts up each animation frame
+
+  // Background stars (created once, drawn every frame)
+  const bgStars = [];
+  for (let i = 0; i < 150; i++) {
+    bgStars.push({
+      x: Math.random() * 800,
+      y: Math.random() * 500,
+      r: Math.random() * 1.5 + 0.3
+    });
+  }
+
+  // ─── Mode switching ───────────────────────────────────────────────────────
+  function setMode(m) {
+    mode = m;
+    // Highlight the active button
+    ['star', 'planet', 'comet'].forEach(id => {
+      document.getElementById('btn-' + id).className = id === m ? 'active' : '';
+    });
+  }
+
+  // ─── Place an object when user clicks the canvas ──────────────────────────
+  canvas.addEventListener('click', function(e) {
+
+    // ① APPLICATION STAGE: Record the object's properties as plain data.
+    //    Think of this as filling in a "description" of the object.
+    //    Nothing is drawn here — we just store what we want.
+    const obj = {
+      type:  mode,
+      x:     e.offsetX,          // where the user clicked
+      y:     e.offsetY,
+      size:  parseFloat(document.getElementById('sl-size').value),
+      color: document.getElementById('sl-color').value,
+      born:  frame,              // used later to animate based on age
+
+      // Comet-specific: velocity so it moves each frame
+      vx: (Math.random() - 0.5) * 4,
+      vy: (Math.random() - 0.5) * 4,
+      tail: []                   // will store past positions for the tail
+    };
+
+    objects.push(obj);
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  DRAWING FUNCTIONS
+  //  Each function shows the Geometry stage (defining the shape's points/path)
+  //  and the Rasterization stage (filling those paths with actual pixels).
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  // Draw a star shape
+  function drawStar(obj) {
+
+    const age = frame - obj.born;   // how many frames old is this star?
+
+    // ② GEOMETRY STAGE: We define WHERE the shape is and WHAT its vertices are.
+    //    ctx.save/restore lets us apply transforms without affecting other objects.
+    ctx.save();
+
+    // Translate moves the origin to the star's position (world transform)
+    ctx.translate(obj.x, obj.y);
+
+    // Rotate slowly based on age (rotation transform)
+    ctx.rotate(age * 0.02);
+
+    // Scale uniformly based on the size property
+    ctx.scale(obj.size / 40, obj.size / 40);
+
+    // Now define the star's vertex path in LOCAL space (centred on 0,0)
+    ctx.beginPath();
+    const outerRadius = 40;
+    const innerRadius = 16;
+    const numPoints   = 5;
+
+    for (let i = 0; i < numPoints * 2; i++) {
+      // Alternate between outer and inner radius to make the points
+      const radius = i % 2 === 0 ? outerRadius : innerRadius;
+      const angle  = (i / (numPoints * 2)) * Math.PI * 2 - Math.PI / 2;
+
+      // Convert polar coords to cartesian — these are our "vertices"
+      const vx = Math.cos(angle) * radius;
+      const vy = Math.sin(angle) * radius;
+
+      i === 0 ? ctx.moveTo(vx, vy) : ctx.lineTo(vx, vy);
+    }
+    ctx.closePath();
+
+    // ③ RASTERIZATION STAGE: Fill the path with pixels.
+    //    The browser's rasterizer takes our vertex path and colours each pixel inside it.
+    //    We use a radial gradient so the centre is white and the edges fade to the chosen colour.
+    const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, outerRadius);
+    grad.addColorStop(0,   '#ffffff');      // bright white centre
+    grad.addColorStop(0.4, obj.color);     // user's chosen colour
+    grad.addColorStop(1,   obj.color + '00'); // fades to transparent
+
+    ctx.fillStyle   = grad;
+    ctx.shadowColor = obj.color;
+    ctx.shadowBlur  = 15;   // glow effect (rasterization: per-pixel blur)
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  // Draw a planet with a specular highlight
+  function drawPlanet(obj) {
+
+    // ② GEOMETRY STAGE: Define the planet circle in world space.
+    ctx.save();
+    ctx.translate(obj.x, obj.y);   // move to planet's position
+
+    ctx.beginPath();
+    ctx.arc(0, 0, obj.size, 0, Math.PI * 2);   // circle path (the "geometry")
+
+    // ③ RASTERIZATION STAGE: Fill the circle.
+    //    Offset radial gradient simulates a light source hitting the sphere —
+    //    this is a simple version of what a fragment shader would do in WebGL.
+    const grad = ctx.createRadialGradient(
+      -obj.size * 0.3, -obj.size * 0.3, 0,    // highlight offset (light source)
+       0,                0,              obj.size
+    );
+    grad.addColorStop(0,   '#ffffff');          // specular highlight
+    grad.addColorStop(0.2, obj.color);          // base colour
+    grad.addColorStop(1,   darken(obj.color));  // dark side
+
+    ctx.fillStyle   = grad;
+    ctx.shadowColor = obj.color;
+    ctx.shadowBlur  = 20;
+    ctx.fill();
+
+    // Add a ring (another geometric shape in local space)
+    ctx.beginPath();
+    ctx.ellipse(0, 0, obj.size * 1.8, obj.size * 0.35, 0.4, 0, Math.PI * 2);
+    ctx.strokeStyle = obj.color + '88';
+    ctx.lineWidth   = 3;
+    ctx.shadowBlur  = 8;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // Draw a moving comet with a glowing tail
+  function drawComet(obj) {
+
+    // ① APPLICATION STAGE: Update position using simple physics (velocity).
+    //    This is game/simulation logic — the "application" deciding where things are.
+    obj.x += obj.vx;
+    obj.y += obj.vy;
+
+    // Bounce off edges
+    if (obj.x < 0 || obj.x > canvas.width)  obj.vx *= -1;
+    if (obj.y < 0 || obj.y > canvas.height) obj.vy *= -1;
+
+    // Save this frame's position into the tail history
+    obj.tail.push({ x: obj.x, y: obj.y });
+    if (obj.tail.length > 30) obj.tail.shift();   // keep only the last 30 positions
+
+    // ② GEOMETRY STAGE: The tail is a series of line-segment vertices
+    //    connecting past positions. Each position is a "vertex".
+    // ③ RASTERIZATION STAGE: Draw each segment with fading alpha — 
+    //    this creates the motion-blur effect pixel by pixel.
+    for (let i = 1; i < obj.tail.length; i++) {
+      const t = i / obj.tail.length;   // 0 = oldest, 1 = newest
+
+      ctx.beginPath();
+      ctx.moveTo(obj.tail[i - 1].x, obj.tail[i - 1].y);
+      ctx.lineTo(obj.tail[i].x,     obj.tail[i].y);
+
+      ctx.strokeStyle = obj.color;
+      ctx.globalAlpha = t * t;           // fade out towards the old end
+      ctx.lineWidth   = t * obj.size * 0.3;
+      ctx.shadowColor = obj.color;
+      ctx.shadowBlur  = 10;
+      ctx.stroke();
+    }
+
+    // ③ RASTERIZATION: Draw the comet nucleus (bright head)
+    ctx.globalAlpha = 1;
+    ctx.save();
+    ctx.translate(obj.x, obj.y);
+    ctx.beginPath();
+    ctx.arc(0, 0, obj.size * 0.25, 0, Math.PI * 2);
+
+    const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, obj.size * 0.25);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(1, obj.color);
+    ctx.fillStyle   = grad;
+    ctx.shadowColor = obj.color;
+    ctx.shadowBlur  = 20;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Helper: make a hex colour darker (for the planet's dark side)
+  function darken(hex) {
+    let c = hex.replace('#', '');
+    const r = Math.max(0, parseInt(c.slice(0, 2), 16) - 80);
+    const g = Math.max(0, parseInt(c.slice(2, 4), 16) - 80);
+    const b = Math.max(0, parseInt(c.slice(4, 6), 16) - 80);
+    return 'rgb(' + r + ',' + g + ',' + b + ')';
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  MAIN ANIMATION LOOP — runs ~60 times per second
+  // ═══════════════════════════════════════════════════════════════════════════
+  function render() {
+    frame++;
+
+    // ③ RASTERIZATION: Clear the canvas by painting over everything with black
+    ctx.globalAlpha = 1;
+    ctx.shadowBlur  = 0;
+    ctx.fillStyle   = '#000010';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Draw background stars
+    bgStars.forEach(s => {
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fillStyle   = 'rgba(200, 220, 255, 0.7)';
+      ctx.shadowBlur  = 0;
+      ctx.fill();
+    });
+
+    // ① APPLICATION STAGE: Loop through every object in the scene graph
+    //    and dispatch to the right draw function.
+    objects.forEach(function(obj) {
+      ctx.globalAlpha = 1;
+      ctx.shadowBlur  = 0;
+
+      if      (obj.type === 'star')   drawStar(obj);
+      else if (obj.type === 'planet') drawPlanet(obj);
+      else if (obj.type === 'comet')  drawComet(obj);
+    });
+
+    requestAnimationFrame(render);   // schedule the next frame
+  }
+
+  render();   // kick off the loop
+
+</script>
+</body>
+</html>
